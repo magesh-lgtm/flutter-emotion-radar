@@ -12,6 +12,8 @@ const EmotionDetector: React.FC = () => {
   const [detectedEmotion, setDetectedEmotion] = useState<EmotionResult | null>(null);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [mode, setMode] = useState<'camera' | 'upload'>('camera');
+  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const { toast } = useToast();
   
   // Load Face-API.js models when component mounts
@@ -152,6 +154,62 @@ const EmotionDetector: React.FC = () => {
     }
   }, []);
   
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!modelsLoaded) {
+      toast({
+        title: "Models Loading",
+        description: "Please wait for models to load before uploading.",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const imageUrl = event.target?.result as string;
+      setUploadedImage(imageUrl);
+
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const detections = await detectFaceEmotions(img);
+          
+          if (detections) {
+            const { emotion, confidence } = mapFaceApiEmotionToAppEmotion(detections.expressions);
+            setDetectedEmotion({
+              emotion,
+              confidence,
+              faceDetected: true
+            });
+          } else {
+            setDetectedEmotion({
+              emotion: 'no-face',
+              confidence: 0,
+              faceDetected: false
+            });
+            toast({
+              title: "No Face Detected",
+              description: "Could not detect a face in the uploaded image.",
+              variant: "destructive"
+            });
+          }
+        } catch (error) {
+          console.error("Error analyzing image:", error);
+          toast({
+            title: "Analysis Error",
+            description: "Failed to analyze the image.",
+            variant: "destructive"
+          });
+        }
+      };
+      img.src = imageUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
   return (
     <div className="flex flex-col items-center w-full gap-4">
       {!modelsLoaded && (
@@ -162,22 +220,80 @@ const EmotionDetector: React.FC = () => {
           </div>
         </div>
       )}
+
+      <div className="flex gap-2 mb-4">
+        <button
+          onClick={() => setMode('camera')}
+          className={`px-6 py-2 rounded-md font-medium transition-colors ${
+            mode === 'camera'
+              ? 'bg-primary text-primary-foreground'
+              : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+          }`}
+        >
+          Camera
+        </button>
+        <button
+          onClick={() => setMode('upload')}
+          className={`px-6 py-2 rounded-md font-medium transition-colors ${
+            mode === 'upload'
+              ? 'bg-primary text-primary-foreground'
+              : 'bg-secondary text-secondary-foreground hover:bg-secondary/80'
+          }`}
+        >
+          Upload Image
+        </button>
+      </div>
       
-      {permissionState !== 'granted' ? (
-        <PermissionRequest 
-          onRequestPermission={requestCameraPermission} 
-          permissionState={permissionState}
-        />
+      {mode === 'camera' ? (
+        <>
+          {permissionState !== 'granted' ? (
+            <PermissionRequest 
+              onRequestPermission={requestCameraPermission} 
+              permissionState={permissionState}
+            />
+          ) : (
+            <div className="w-full max-w-md">
+              <CameraView 
+                onFrame={handleVideoFrame} 
+                hasPermission={permissionState === 'granted'} 
+              />
+              
+              <div className="mt-4 px-2">
+                <EmotionDisplay detectedEmotion={detectedEmotion} />
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <div className="w-full max-w-md">
-          <CameraView 
-            onFrame={handleVideoFrame} 
-            hasPermission={permissionState === 'granted'} 
-          />
-          
-          <div className="mt-4 px-2">
-            <EmotionDisplay detectedEmotion={detectedEmotion} />
+          <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleImageUpload}
+              className="hidden"
+              id="image-upload"
+            />
+            <label
+              htmlFor="image-upload"
+              className="cursor-pointer flex flex-col items-center gap-2"
+            >
+              <svg className="w-12 h-12 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+              <span className="text-sm font-medium text-foreground">Click to upload an image</span>
+              <span className="text-xs text-muted-foreground">PNG, JPG up to 10MB</span>
+            </label>
           </div>
+
+          {uploadedImage && (
+            <div className="mt-4">
+              <img src={uploadedImage} alt="Uploaded" className="w-full rounded-lg" />
+              <div className="mt-4">
+                <EmotionDisplay detectedEmotion={detectedEmotion} />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
